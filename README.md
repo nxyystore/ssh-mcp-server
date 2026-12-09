@@ -4,9 +4,9 @@
 
 **SSH access for AI agents through the Model Context Protocol**
 
-[![npm](https://img.shields.io/npm/v/@regele/ssh-mcp-server?style=flat-square)](https://www.npmjs.com/package/@regele/ssh-mcp-server)
-[![license](https://img.shields.io/github/license/k6w/ssh-mcp-server?style=flat-square)](LICENSE)
-[![node](https://img.shields.io/node/v/@regele/ssh-mcp-server?style=flat-square)](package.json)
+[![npm](https://img.shields.io/npm/v/@nxyy/ssh-mcp?style=flat-square)](https://www.npmjs.com/package/@regele/ssh-mcp-server)
+[![license](https://img.shields.io/github/license/nxyystore/ssh-mcp-server?style=flat-square)](LICENSE)
+[![node](https://img.shields.io/node/v/@nxyy/ssh-mcp?style=flat-square)](package.json)
 
 [Installation](#installation) · [Configuration](#configuration) · [Tools](#tools) · [Security](#security)
 
@@ -28,13 +28,13 @@ An MCP server that lets AI agents connect to remote hosts over SSH. Run commands
 ### npm (recommended)
 
 ```sh
-npx @regele/ssh-mcp-server
+bunx --bun @regele/ssh-mcp-server
 ```
 
 Or install globally:
 
 ```sh
-npm install -g @regele/ssh-mcp-server
+bun install -g @regele/ssh-mcp-server
 ssh-mcp-server
 ```
 
@@ -43,7 +43,7 @@ ssh-mcp-server
 Requires [Bun](https://bun.sh) for building.
 
 ```sh
-git clone https://github.com/k6w/ssh-mcp-server.git
+git clone https://github.com/nxyystore/ssh-mcp-server.git
 cd ssh-mcp-server
 bun install
 bun run build
@@ -55,7 +55,7 @@ node dist/index.js
 ### Claude Code
 
 ```sh
-claude mcp add ssh -- npx @regele/ssh-mcp-server
+claude mcp add ssh -- npx @nxyy/ssh-mcp
 ```
 
 Or with a local build:
@@ -70,23 +70,33 @@ claude mcp add ssh -- node /path/to/ssh-mcp-server/dist/index.js
 {
   "mcpServers": {
     "ssh": {
-      "command": "npx",
-      "args": ["@regele/ssh-mcp-server"]
+      "command": "bunx --bun",
+      "args": ["@nxyy/ssh-mcp-server"]
     }
   }
 }
 ```
 
+### SSH config
+
+The server reads `~/.ssh/config`, so `ssh_connect` accepts a `Host` alias and applies `HostName`, `User`, `Port`, `IdentityFile` and `ProxyCommand`. First matching value wins, `*`/`?` patterns and `!` negations work, and `%h`/`%p`/`%r`/`%d` tokens are expanded. Explicit arguments always win over the file.
+
+```json
+{ "host": "barred" }
+```
+
+Set `SSH_CONFIG` to point at a different file.
+
 ### SSH agent
 
-Without a password or key, the server uses your SSH agent (`SSH_AUTH_SOCK` or Pageant on Windows). Pass the socket explicitly if needed:
+Without a password or key, the server uses your SSH agent (`SSH_AUTH_SOCK`, or the Windows OpenSSH pipe `\\.\pipe\openssh-ssh-agent`). Pass the socket explicitly if needed:
 
 ```json
 {
   "mcpServers": {
     "ssh": {
-      "command": "npx",
-      "args": ["@regele/ssh-mcp-server"],
+      "command": "bunx --bun",
+      "args": ["@nxyy/ssh-mcp"],
       "env": { "SSH_AUTH_SOCK": "/path/to/agent.sock" }
     }
   }
@@ -129,7 +139,7 @@ flowchart LR
 
 | Tool | Description |
 |------|-------------|
-| `ssh_connect` | Open session with password, key, or agent auth |
+| `ssh_connect` | Open session by host or config alias; password, key, identity file or agent auth |
 | `ssh_disconnect` | Close session |
 | `ssh_list_sessions` | List active sessions |
 

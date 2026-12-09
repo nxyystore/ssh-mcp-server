@@ -24,13 +24,13 @@ registerServiceTools();
 registerDockerTools();
 
 async function main(): Promise<void> {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  // stdout is reserved for the MCP protocol; log to stderr only.
-  console.error("[ssh-mcp-server] started on stdio");
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    // stdout is reserved for the MCP protocol; log to stderr only.
+    console.error("[ssh-mcp-server] started on stdio");
 }
 
 main().catch((err: unknown) => {
-  console.error("[ssh-mcp-server] fatal:", err);
-  process.exit(1);
+    console.error("[ssh-mcp-server] fatal:", err);
+    process.exit(1);
 });

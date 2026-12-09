@@ -3,8 +3,10 @@ import type { Client, ClientChannel } from "ssh2";
 /** Configuration needed to open an SSH connection. */
 export interface SSHSessionConfig {
   host: string;
-  port: number;
-  username: string;
+  /** Defaults to the config file's Port, then 22. */
+  port?: number;
+  /** Defaults to the config file's User, then the local account name. */
+  username?: string;
   password?: string;
   privateKey?: string;
   passphrase?: string;

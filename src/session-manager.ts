@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { Client } from "ssh2";
 import type { ConnectConfig } from "ssh2";
 import type {
@@ -7,48 +8,98 @@ import type {
   SSHSessionConfig,
   ShellSession,
 } from "./types.js";
+import { agentSocket, resolveSshTarget } from "./ssh-config.js";
+import { spawnProxyCommand } from "./proxy-command.js";
 
 export interface SessionSummary {
   id: string;
   host: string;
+  port: number;
   username: string;
   connectedAt: Date;
 }
 
 const READY_TIMEOUT_MS = 20000;
 
+export interface ResolvedAuth {
+  privateKey?: string;
+  agent?: string;
+}
+
+/** Pick the first readable private key from the config, plus the local agent. */
+function readAuthKeys(config: SSHSessionConfig, identityFiles: string[]): ResolvedAuth {
+  const auth: ResolvedAuth = {};
+  for (const file of identityFiles) {
+    if (file.endsWith(".pub")) continue;
+    try {
+      if (!statSync(file).isFile()) continue;
+      auth.privateKey = readFileSync(file, "utf8");
+      break;
+    } catch {
+      // Unreadable identity files are skipped; the agent may still have the key.
+    }
+  }
+  if (config.password === undefined && auth.privateKey === undefined) {
+    const socket = agentSocket();
+    if (socket !== null) auth.agent = socket;
+  }
+  return auth;
+}
+
 export class SessionManager {
   readonly sessions = new Map<string, SSHSession>();
   readonly shellSessions = new Map<string, ShellSession>();
 
   /** Open a connection and return its session ID. */
-  connect(config: SSHSessionConfig): Promise<string> {
+  connect(input: SSHSessionConfig): Promise<string> {
+    const target = resolveSshTarget({
+      host: input.host,
+      port: input.port,
+      username: input.username,
+    });
+    const config: SSHSessionConfig = {
+      ...input,
+      host: target.host,
+      port: target.port,
+      username: target.username,
+    };
+
     return new Promise<string>((resolve, reject) => {
       const client = new Client();
       const id = randomUUID();
       let settled = false;
 
       const connectConfig: ConnectConfig = {
-        host: config.host,
-        port: config.port,
-        username: config.username,
+        host: target.host,
+        port: target.port,
+        username: target.username,
         keepaliveInterval: 30000,
         keepaliveCountMax: 3,
         readyTimeout: READY_TIMEOUT_MS,
       };
       if (config.password !== undefined) connectConfig.password = config.password;
-      if (config.privateKey !== undefined) {
-        connectConfig.privateKey = config.privateKey;
+      const key = config.privateKey;
+      const auth = readAuthKeys(config, target.identityFiles);
+      const privateKey = key ?? auth.privateKey;
+      if (privateKey !== undefined) {
+        connectConfig.privateKey = privateKey;
         if (config.passphrase !== undefined) connectConfig.passphrase = config.passphrase;
       }
-      if (config.password === undefined && config.privateKey === undefined) {
-        // Fall back to the local SSH agent.
-        const agent = process.env.SSH_AUTH_SOCK ?? (process.platform === "win32" ? "pageant" : undefined);
-        if (!agent) {
-          reject(new Error("No password, privateKey, or SSH agent available for authentication"));
-          return;
-        }
-        connectConfig.agent = agent;
+      if (auth.agent !== undefined) connectConfig.agent = auth.agent;
+      if (
+        config.password === undefined &&
+        privateKey === undefined &&
+        auth.agent === undefined
+      ) {
+        reject(
+          new Error(
+            `No password, privateKey, identity file, or SSH agent available for ${target.username}@${target.host}`,
+          ),
+        );
+        return;
+      }
+      if (target.proxyCommand !== null) {
+        connectConfig.sock = spawnProxyCommand(target.proxyCommand);
       }
 
       client.on("ready", () => {
@@ -69,7 +120,11 @@ export class SessionManager {
         if (!settled) {
           settled = true;
           client.end();
-          reject(new Error(`SSH connection to ${config.host}:${config.port} failed: ${err.message}`));
+          reject(
+            new Error(
+              `SSH connection to ${target.host}:${target.port} failed: ${err.message}`,
+            ),
+          );
           return;
         }
         // Post-connect error: drop the session (a 'close' event usually follows).
@@ -79,7 +134,11 @@ export class SessionManager {
       client.on("close", () => {
         if (!settled) {
           settled = true;
-          reject(new Error(`SSH connection to ${config.host}:${config.port} closed before ready`));
+          reject(
+            new Error(
+              `SSH connection to ${target.host}:${target.port} closed before ready`,
+            ),
+          );
         }
         this.cleanup(id);
       });
@@ -111,7 +170,8 @@ export class SessionManager {
     return [...this.sessions.values()].map((s) => ({
       id: s.id,
       host: s.config.host,
-      username: s.config.username,
+      port: s.config.port ?? 22,
+      username: s.config.username ?? "",
       connectedAt: s.connectedAt,
     }));
   }
