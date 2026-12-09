@@ -2,6 +2,16 @@ import { randomUUID } from "node:crypto";
 import { sessionManager } from "./session-manager.js";
 import type { ShellSession } from "./types.js";
 
+/** Keep the tail of the buffer so a chatty shell cannot grow without bound. */
+const MAX_BUFFER_CHARS = 256 * 1024;
+const TRUNCATION_MARKER = "[ssh-mcp-server] earlier output dropped\n";
+
+function appendBounded(current: string, chunk: string): string {
+    const next = current + chunk;
+    if (next.length <= MAX_BUFFER_CHARS) return next;
+    return TRUNCATION_MARKER + next.slice(next.length - MAX_BUFFER_CHARS);
+}
+
 export class ShellManager {
     /** Open an interactive PTY shell on an SSH session; returns the shell ID. */
     startShell(sshSessionId: string): Promise<string> {
@@ -25,10 +35,10 @@ export class ShellManager {
                     buffer: "",
                 };
                 stream.on("data", (d: Buffer) => {
-                    shell.buffer += d.toString("utf8");
+                    shell.buffer = appendBounded(shell.buffer, d.toString("utf8"));
                 });
                 stream.stderr.on("data", (d: Buffer) => {
-                    shell.buffer += d.toString("utf8");
+                    shell.buffer = appendBounded(shell.buffer, d.toString("utf8"));
                 });
                 stream.on("close", () => {
                     sessionManager.shellSessions.delete(id);

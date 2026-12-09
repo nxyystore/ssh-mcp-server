@@ -1,4 +1,5 @@
 import type { Client, ClientChannel } from "ssh2";
+import type { HostKeyPolicy } from "./known-hosts.js";
 
 /** Configuration needed to open an SSH connection. */
 export interface SSHSessionConfig {
@@ -10,6 +11,8 @@ export interface SSHSessionConfig {
   password?: string;
   privateKey?: string;
   passphrase?: string;
+  /** Defaults to SSH_HOST_KEY_POLICY, then `warn`. */
+  hostKeyPolicy?: HostKeyPolicy;
 }
 
 /** A live (or previously live) SSH connection managed by the server. */
@@ -26,6 +29,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   exitCode: number | null;
+  /** True when stdout or stderr hit the output cap and was cut short. */
+  truncated?: boolean;
 }
 
 /** An interactive PTY shell opened on an existing SSH session. */

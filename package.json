@@ -1,6 +1,6 @@
 {
     "name": "@nxyy/ssh-mcp",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "description": "MCP server for SSH session management",
     "type": "module",
     "main": "dist/index.js",
@@ -11,8 +11,10 @@
         "dist"
     ],
     "scripts": {
-        "build": "bun build src/index.ts --outdir dist --target node",
+        "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+        "build": "bun run clean && bun build src/index.ts --outdir dist --target node --external ssh2 --external @modelcontextprotocol/sdk --external zod",
         "start": "node dist/index.js",
+        "test": "bun test",
         "typecheck": "tsc --noEmit",
         "prepublishOnly": "bun run build"
     },
@@ -22,9 +24,9 @@
         "zod": "^3.23.0"
     },
     "devDependencies": {
+        "@types/bun": "^1.4.5",
         "@types/node": "^22.0.0",
         "@types/ssh2": "^1.15.0",
-        "tsup": "^8.0.0",
         "typescript": "^5.6.0"
     },
     "license": "MIT",
@@ -36,12 +38,11 @@
         "mcp",
         "ssh",
         "ai",
-        "mcp",
         "remote",
         "server",
         "automation"
     ],
-    "author": "",
+    "author": "nxyy",
     "engines": {
         "node": ">=18.0.0"
     }

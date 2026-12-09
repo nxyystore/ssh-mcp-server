@@ -10,6 +10,11 @@ import type {
 } from "./types.js";
 import { agentSocket, resolveSshTarget } from "./ssh-config.js";
 import { spawnProxyCommand } from "./proxy-command.js";
+import {
+  defaultHostKeyPolicy,
+  verifyHostKey,
+  type HostKeyResult,
+} from "./known-hosts.js";
 
 export interface SessionSummary {
   id: string;
@@ -19,7 +24,18 @@ export interface SessionSummary {
   connectedAt: Date;
 }
 
+/** Everything ssh_connect reports back to the client after a successful dial. */
+export interface ConnectInfo {
+  id: string;
+  host: string;
+  port: number;
+  username: string;
+  hostKey: HostKeyResult;
+}
+
 const READY_TIMEOUT_MS = 20000;
+/** Per-stream cap so one chatty command cannot exhaust process memory. */
+const MAX_OUTPUT_CHARS = 1024 * 1024;
 
 export interface ResolvedAuth {
   privateKey?: string;
@@ -50,8 +66,8 @@ export class SessionManager {
   readonly sessions = new Map<string, SSHSession>();
   readonly shellSessions = new Map<string, ShellSession>();
 
-  /** Open a connection and return its session ID. */
-  connect(input: SSHSessionConfig): Promise<string> {
+  /** Open a connection and return its session ID plus the host key outcome. */
+  connect(input: SSHSessionConfig): Promise<ConnectInfo> {
     const target = resolveSshTarget({
       host: input.host,
       port: input.port,
@@ -63,11 +79,13 @@ export class SessionManager {
       port: target.port,
       username: target.username,
     };
+    const hostKeyPolicy = config.hostKeyPolicy ?? defaultHostKeyPolicy();
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<ConnectInfo>((resolve, reject) => {
       const client = new Client();
       const id = randomUUID();
       let settled = false;
+      let hostKey: HostKeyResult | undefined;
 
       const connectConfig: ConnectConfig = {
         host: target.host,
@@ -76,6 +94,18 @@ export class SessionManager {
         keepaliveInterval: 30000,
         keepaliveCountMax: 3,
         readyTimeout: READY_TIMEOUT_MS,
+        hostVerifier: (key: Buffer) => {
+          hostKey = verifyHostKey({
+            host: target.host,
+            port: target.port,
+            key,
+            policy: hostKeyPolicy,
+          });
+          if (!hostKey.matched) {
+            console.error(`[ssh-mcp-server] ${hostKey.reason}`);
+          }
+          return hostKey.ok;
+        },
       };
       if (config.password !== undefined) connectConfig.password = config.password;
       const key = config.privateKey;
@@ -113,16 +143,30 @@ export class SessionManager {
           connectedAt: now,
           lastUsedAt: now,
         });
-        resolve(id);
+        resolve({
+          id,
+          host: target.host,
+          port: target.port,
+          username: target.username,
+          hostKey: hostKey ?? {
+            ok: true,
+            matched: false,
+            revoked: false,
+            fingerprint: "",
+            reason: "host key was not presented",
+          },
+        });
       });
 
       client.on("error", (err) => {
         if (!settled) {
           settled = true;
           client.end();
+          const detail =
+            hostKey !== undefined && !hostKey.ok ? ` (${hostKey.reason})` : "";
           reject(
             new Error(
-              `SSH connection to ${target.host}:${target.port} failed: ${err.message}`,
+              `SSH connection to ${target.host}:${target.port} failed: ${err.message}${detail}`,
             ),
           );
           return;
@@ -189,20 +233,37 @@ export class SessionManager {
         let stdout = "";
         let stderr = "";
         let exitCode: number | null = null;
+        let truncated = false;
+        const append = (current: string, chunk: Buffer): string => {
+          if (current.length >= MAX_OUTPUT_CHARS) {
+            truncated = true;
+            return current;
+          }
+          const next = current + chunk.toString("utf8");
+          if (next.length > MAX_OUTPUT_CHARS) {
+            truncated = true;
+            return next.slice(0, MAX_OUTPUT_CHARS);
+          }
+          return next;
+        };
         stream.on("exit", (code: number | null) => {
           exitCode = code;
         });
         stream.on("data", (d: Buffer) => {
-          stdout += d.toString("utf8");
+          stdout = append(stdout, d);
         });
         stream.stderr.on("data", (d: Buffer) => {
-          stderr += d.toString("utf8");
+          stderr = append(stderr, d);
         });
         stream.on("error", reject);
         stream.on("close", (code?: number | null) => {
           if (exitCode === null && typeof code === "number") exitCode = code;
           session.lastUsedAt = new Date();
-          resolve({ stdout, stderr, exitCode });
+          resolve(
+            truncated
+              ? { stdout, stderr, exitCode, truncated: true }
+              : { stdout, stderr, exitCode },
+          );
         });
       });
     });

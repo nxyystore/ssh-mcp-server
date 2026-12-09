@@ -2,6 +2,7 @@ import { z } from "zod";
 import { server } from "../server.js";
 import { sessionManager } from "../session-manager.js";
 import { validateHost, validateUsername } from "../validation.js";
+import { defaultHostKeyPolicy } from "../known-hosts.js";
 
 /** Text content result for MCP tool responses. */
 function textResult(data: unknown) {
@@ -48,6 +49,12 @@ export const connectInputShape = {
     password: z.string().optional(),
     privateKey: z.string().optional(),
     passphrase: z.string().optional(),
+    hostKeyPolicy: z
+        .enum(["strict", "warn", "off"])
+        .optional()
+        .describe(
+            "Known-hosts verification: strict fails on an unknown key, warn allows it and logs the fingerprint, off skips the check. Defaults to SSH_HOST_KEY_POLICY or warn",
+        ),
 };
 
 /** Raw shape for ssh_disconnect. */
@@ -66,29 +73,41 @@ export function registerConnectTools(): void {
 
     server.tool(
         "ssh_connect",
-        "Open an SSH connection. host may be a ~/.ssh/config alias; HostName, User, Port, IdentityFile and ProxyCommand are applied, and explicit arguments win. Authenticates with password, privateKey (inline PEM or file contents), a config IdentityFile, or the local SSH agent. Returns a sessionId for use with other ssh_* tools.",
+        "Open an SSH connection. host may be a ~/.ssh/config alias; HostName, User, Port, IdentityFile and ProxyCommand are applied, and explicit arguments win. Authenticates with password, privateKey (inline PEM or file contents), a config IdentityFile, or the local SSH agent. Verifies the server key against ~/.ssh/known_hosts. Returns a sessionId for use with other ssh_* tools.",
         connectInputShape,
         async (args) => {
-            const { host, port, username, password, privateKey, passphrase } =
-                args;
+            const {
+                host,
+                port,
+                username,
+                password,
+                privateKey,
+                passphrase,
+                hostKeyPolicy,
+            } = args;
             try {
-                const sessionId = await sessionManager.connect({
+                const info = await sessionManager.connect({
                     host,
                     port,
                     username,
                     password,
                     privateKey,
                     passphrase,
+                    hostKeyPolicy,
                 });
-                const summary = sessionManager
-                    .listSessions()
-                    .find((s) => s.id === sessionId);
                 return textResult({
-                    sessionId,
-                    host: summary?.host ?? host,
-                    port: summary?.port,
-                    username: summary?.username,
-                    message: `Connected to ${summary?.host ?? host}:${summary?.port ?? port ?? 22}`,
+                    sessionId: info.id,
+                    host: info.host,
+                    port: info.port,
+                    username: info.username,
+                    hostKey: {
+                        fingerprint: info.hostKey.fingerprint,
+                        known: info.hostKey.matched,
+                        revoked: info.hostKey.revoked,
+                        policy: hostKeyPolicy ?? defaultHostKeyPolicy(),
+                        reason: info.hostKey.reason,
+                    },
+                    message: `Connected to ${info.host}:${info.port}`,
                 });
             } catch (err) {
                 return errorResult(

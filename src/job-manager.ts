@@ -2,6 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { ClientChannel } from "ssh2";
 import { sessionManager } from "./session-manager.js";
 
+/** Per-stream cap so a long-running job cannot grow without bound. */
+const MAX_JOB_OUTPUT_CHARS = 1024 * 1024;
+const TRUNCATION_MARKER = "[ssh-mcp-server] earlier output dropped\n";
+
+function appendBounded(current: string, chunk: string): string {
+    const next = current + chunk;
+    if (next.length <= MAX_JOB_OUTPUT_CHARS) return next;
+    return TRUNCATION_MARKER + next.slice(next.length - MAX_JOB_OUTPUT_CHARS);
+}
+
 export interface Job {
     id: string;
     sessionId: string;
@@ -54,10 +64,10 @@ export class JobManager {
                     if (typeof code === "number") job.exitCode = code;
                 });
                 stream.on("data", (d: Buffer) => {
-                    job.stdout += d.toString("utf8");
+                    job.stdout = appendBounded(job.stdout, d.toString("utf8"));
                 });
                 stream.stderr.on("data", (d: Buffer) => {
-                    job.stderr += d.toString("utf8");
+                    job.stderr = appendBounded(job.stderr, d.toString("utf8"));
                 });
                 stream.on("error", (e: Error) => {
                     job.stderr += `\n[stream error] ${e.message}`;

@@ -1013,3 +1013,42 @@ export function checkPolicy(
             return { allowed: true, tier, reason };
     }
 }
+
+// ---------------------------------------------------------------------------
+// SFTP operations
+// ---------------------------------------------------------------------------
+
+export type FileAction = "read" | "list" | "stat" | "write" | "mkdir" | "delete";
+
+const FILE_ACTION_TIERS: Record<FileAction, RiskTier> = {
+    read: RiskTier.SAFE,
+    list: RiskTier.SAFE,
+    stat: RiskTier.SAFE,
+    write: RiskTier.MUTATING,
+    mkdir: RiskTier.MUTATING,
+    delete: RiskTier.DANGEROUS,
+};
+
+/** Classify an SFTP operation. Deleting a root path is always blocked. */
+export function checkFilePolicy(
+    action: FileAction,
+    remotePath: string,
+    options?: { allowDangerous?: boolean },
+): { allowed: boolean; tier: RiskTier; reason?: string } {
+    const tier = FILE_ACTION_TIERS[action];
+    if (action === "delete" && ROOT_PATH.test(remotePath.trim())) {
+        return {
+            allowed: false,
+            tier: RiskTier.BLOCKED,
+            reason: `refusing to delete ${remotePath}`,
+        };
+    }
+    if (tier === RiskTier.DANGEROUS && !options?.allowDangerous) {
+        return {
+            allowed: false,
+            tier,
+            reason: "deleting a file is destructive (requires confirmation: allowDangerous)",
+        };
+    }
+    return { allowed: true, tier };
+}
